@@ -11,9 +11,11 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 - **Um botão** entra ao vivo em tudo e outro encerra tudo. Cada plataforma também liga e desliga sozinha, sem derrubar as outras.
 - **Horizontal sem pesar**: as outras plataformas recebem o mesmo vídeo que o OBS já codifica para a transmissão principal.
 - **Live vertical (1080×1920)** montada sozinha com a sua câmera, o seu jogo e a barra do canal. Codifica uma vez só para todas as plataformas verticais.
+- **VER A LIVE**: um botão troca o painel pela live vertical ao vivo, dentro da própria doca. Também abre em janela separada.
 - **Acompanha a cena do OBS**: câmera e jogo só aparecem na vertical enquanto estão na cena que está no ar. Na cena de pausa, entra a tela de espera.
 - **Música só onde pode**: marque o que é música no seu OBS e o YouTube recebe a live sem ela, enquanto a Twitch continua com tudo.
 - **A sua transição também na vertical**: ela usa sozinha a mesma do OBS, inclusive vídeo (stinger), no mesmo ponto de troca.
+- **Qualidade do próprio OBS**: codificador, bitrate e quadros vêm de OBS → Configurações → Saída. Quem quiser ajusta a vertical à parte.
 - **Saúde da live**: upload, quedas e se o PC está dando conta.
 - **Título e categoria** mudam na Twitch pela doca, e o título é copiado para colar nas outras.
 - **Aparência do seu jeito**: paletas prontas, cores, fontes e cantos.
@@ -36,14 +38,14 @@ Não sabe onde fica a chave? O botão **Como fazer** abre um passo a passo de ca
 
 - **Chave de transmissão é como uma senha.** Ela fica só no seu PC, em `multistream.json` na pasta de configuração do plugin, e nunca aparece na doca, na live nem no registro do OBS.
 - **Upload**: cada plataforma soma o próprio bitrate. Quatro horizontais e duas verticais a 6 Mbps pedem uns 37 Mbps, e é bom ter folga.
-- A vertical é um segundo vídeo e usa mais a placa. Se o painel mostrar **Puxado**, use 720×1280 ou 30 quadros em **QUALIDADE**.
-- **TikTok** não libera chave de transmissão para toda conta. **TikTok e Instagram** dão uma chave nova a cada live: cole a do dia na linha deles. **X** pede o X Premium.
+- A vertical é um segundo vídeo e usa mais a placa. Se o painel mostrar **Puxado**, desligue **Usar a configuração de transmissão do OBS** em **QUALIDADE** e escolha 720×1280 ou 30 quadros só para a vertical.
+- **TikTok** não libera chave de transmissão para toda conta. **TikTok** dá uma chave nova a cada live: cole a do dia na linha dele. No **Instagram**, crie a **chave persistente** e cole uma vez só. **X** pede o X Premium.
 - **Kick**: quem é do programa de parceiros precisa ativar o aviso de multistream na Kick quando também está na Twitch ou no YouTube.
 - Não use a mesma chave em dois plugins ao mesmo tempo. Se ela já estiver no ar, o Multistream avisa e não liga.
 
 ## Com o Impstudio × MULTICHAT
 
-O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha, sem configurar nada, o **chat**, a **mensagem fixada**, o **Jarvimp**, o **último membro** e as **mesmas cores** na live vertical.
+O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha, sem configurar nada, o **chat**, a **mensagem fixada**, o **último membro** e as **mesmas cores** na live vertical. O **Jarvimp** aparece só quando alguém chama no chat, responde e vai embora.
 
 ## Desenvolvimento
 

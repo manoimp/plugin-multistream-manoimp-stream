@@ -18,6 +18,7 @@ Licença: GNU GPL v2 ou posterior (ver LICENSE).
 
 #ifndef _WIN32
 void multistream_iniciar(int) {}
+void multistream_definir_doca(void *(*)(void)) {}
 void multistream_parar(void) {}
 #else
 
@@ -32,6 +33,7 @@ void multistream_parar(void) {}
 #include <graphics/graphics.h>
 #include <graphics/matrix4.h>
 #include <media-io/video-io.h>
+#include <util/config-file.h>
 #include <util/platform.h>
 /* util/threading.h usa intrínsecas só do MSVC; daqui só interessa esta função */
 extern "C" __declspec(dllimport) void os_set_thread_name(const char *name);
@@ -74,6 +76,7 @@ struct Encerrada { /* como a última tentativa terminou: a doca mostra o motivo 
 struct Config {
 	std::string camera, jogo, modo = "auto", codificador, predefinicao;
 	int zoom = 100, foco_x = 50, foco_y = 50;
+	bool do_obs = true; /* qualidade: a mesma de OBS → Configurações → Saída → Transmissão */
 	bool transicao = true; /* a vertical usa a mesma transição do OBS */
 	int kbps_v = 6000, kbps_h = 6000, fps_v = 60, altura_v = 1920;
 };
@@ -102,6 +105,10 @@ struct Quadro { /* a composição vertical */
 
 HWND janela = nullptr; /* prévia da live vertical */
 obs_display_t *tela = nullptr;
+HWND dentro = nullptr; /* a mesma imagem, dentro da doca (modo VER A LIVE) */
+obs_display_t *tela_dentro = nullptr;
+bool dentro_visivel = false;
+void *(*pegar_doca)(void) = nullptr;
 
 /* a transição do OBS que está acontecendo agora (só a thread da interface mexe; "pendente" é o aviso imediato) */
 struct Transicao {
@@ -306,6 +313,7 @@ void montar_quadro(void)
 	arrumar_quadro();
 }
 
+int altura_vertical(void);
 bool ligar_video_vertical(void)
 {
 	if (quadro.video)
@@ -316,7 +324,7 @@ bool ligar_video_vertical(void)
 		return false;
 	ovi.base_width = LARG;
 	ovi.base_height = ALT;
-	ovi.output_height = cfg.altura_v == 1280 ? 1280 : ALT;
+	ovi.output_height = altura_vertical() == 1280 ? 1280 : ALT;
 	ovi.output_width = ovi.output_height * 9 / 16;
 	ovi.gpu_conversion = true;
 	quadro.visao = obs_view_create();
@@ -347,7 +355,7 @@ void desligar_video_vertical(void)
 
 void desmontar_quadro(void)
 {
-	if (!quadro.cena || quadro.visao || janela)
+	if (!quadro.cena || quadro.visao || janela || dentro)
 		return;
 	limpar_transicao();
 	obs_source_release(quadro.foto);
@@ -743,8 +751,86 @@ void fechar_previa(void)
 	pedir_status = true;
 }
 
+/* ------------------------------------------------------------------ a mesma prévia, dentro da doca */
+void mostrar_dentro(bool sim) /* escondida (outra aba na frente, janela minimizada) = não gasta placa de vídeo */
+{
+	if (sim == dentro_visivel || !quadro.cena)
+		return;
+	dentro_visivel = sim;
+	obs_display_set_enabled(tela_dentro, sim);
+	obs_source_t *s = obs_scene_get_source(quadro.cena);
+	if (sim)
+		obs_source_inc_showing(s);
+	else
+		obs_source_dec_showing(s);
+}
+
+void fechar_dentro(void)
+{
+	if (!dentro)
+		return;
+	mostrar_dentro(false);
+	obs_display_remove_draw_callback(tela_dentro, desenhar_previa, nullptr);
+	obs_display_destroy(tela_dentro);
+	tela_dentro = nullptr;
+	if (IsWindow(dentro)) /* se a doca foi destruída, o Windows já levou a janela junto */
+		DestroyWindow(dentro);
+	dentro = nullptr;
+	HWND pai = pegar_doca && !saindo ? static_cast<HWND>(pegar_doca()) : nullptr;
+	if (pai) /* o painel volta a aparecer inteiro no lugar da imagem */
+		RedrawWindow(pai, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+	desmontar_quadro();
+	pedir_status = true;
+}
+
+bool classe_previa(HINSTANCE *inst);
+
+/* x, y, l, a: o retângulo que a página reservou, em pixels da doca */
+void abrir_dentro(int x, int y, int l, int a)
+{
+	HWND pai = pegar_doca ? static_cast<HWND>(pegar_doca()) : nullptr;
+	if (!pai || !IsWindow(pai) || l < 20 || a < 20)
+		return fechar_dentro();
+	if (dentro && (!IsWindow(dentro) || GetParent(dentro) != pai))
+		fechar_dentro(); /* a doca foi solta ou recriada */
+	if (!dentro) {
+		HINSTANCE inst = nullptr;
+		if (!classe_previa(&inst))
+			return;
+		dentro = CreateWindowExW(WS_EX_NOACTIVATE, L"ImpstudioVerticalPrevia", L"", WS_CHILD | WS_CLIPSIBLINGS, x, y, l, a, pai, nullptr, inst, nullptr);
+		if (!dentro)
+			return;
+		montar_quadro();
+		gs_init_data g = {};
+		g.cx = (uint32_t)l;
+		g.cy = (uint32_t)a;
+		g.format = GS_BGRA;
+		g.zsformat = GS_ZS_NONE;
+		g.window.hwnd = dentro;
+		tela_dentro = obs_display_create(&g, 0xFF121112);
+		obs_display_set_enabled(tela_dentro, false);
+		obs_display_add_draw_callback(tela_dentro, desenhar_previa, nullptr);
+		pedir_status = true;
+	}
+	SetWindowPos(dentro, HWND_TOP, x, y, l, a, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	obs_display_resize(tela_dentro, (uint32_t)l, (uint32_t)a);
+	mostrar_dentro(IsWindowVisible(dentro) != 0);
+}
+
+void cuidar_dentro(void) /* chamado 4 vezes por segundo */
+{
+	if (!dentro)
+		return;
+	if (!IsWindow(dentro))
+		return fechar_dentro();
+	HWND raiz = GetAncestor(dentro, GA_ROOT);
+	mostrar_dentro(IsWindowVisible(dentro) && !IsIconic(raiz));
+}
+
 LRESULT CALLBACK proc_previa(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+	if (h != janela) /* a de dentro da doca: só aparece, não recebe clique */
+		return m == WM_ERASEBKGND ? 1 : m == WM_NCHITTEST ? HTTRANSPARENT : DefWindowProcW(h, m, w, l);
 	if (m == WM_SIZE && tela)
 		obs_display_resize(tela, LOWORD(l), HIWORD(l));
 	if (m == WM_ERASEBKGND)
@@ -756,6 +842,22 @@ LRESULT CALLBACK proc_previa(HWND h, UINT m, WPARAM w, LPARAM l)
 	return DefWindowProcW(h, m, w, l);
 }
 
+bool classe_previa(HINSTANCE *inst)
+{
+	static bool classe = false;
+	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			   reinterpret_cast<LPCWSTR>(&proc_previa), inst);
+	if (!classe) {
+		WNDCLASSW wc = {};
+		wc.lpfnWndProc = proc_previa;
+		wc.hInstance = *inst;
+		wc.lpszClassName = L"ImpstudioVerticalPrevia";
+		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); /* seta */
+		classe = RegisterClassW(&wc) != 0;
+	}
+	return classe;
+}
+
 void abrir_previa(void)
 {
 	if (janela) {
@@ -763,18 +865,9 @@ void abrir_previa(void)
 		SetForegroundWindow(janela);
 		return;
 	}
-	static bool classe = false;
 	HINSTANCE inst = nullptr;
-	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-			   reinterpret_cast<LPCWSTR>(&proc_previa), &inst);
-	if (!classe) {
-		WNDCLASSW wc = {};
-		wc.lpfnWndProc = proc_previa;
-		wc.hInstance = inst;
-		wc.lpszClassName = L"ImpstudioVerticalPrevia";
-		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); /* seta */
-		classe = RegisterClassW(&wc) != 0;
-	}
+	if (!classe_previa(&inst))
+		return;
 	RECT r = {0, 0, 405, 720};
 	AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 	janela = CreateWindowExW(0, L"ImpstudioVerticalPrevia", L"Impstudio \u00D7 MULTISTREAM \u00B7 live vertical",
@@ -808,10 +901,17 @@ bool tem_codificador(const char *id)
 
 const char *CODIFICADORES[] = {"obs_nvenc_h264_tex", "jim_nvenc", "h264_texture_amf", "obs_qsv11_v2", "obs_x264"};
 
+obs_data_t *qualidade_do_obs(std::string &id);
+
 std::vector<std::string> ordem_codificadores(void)
 {
 	std::vector<std::string> o;
-	if (!cfg.codificador.empty() && tem_codificador(cfg.codificador.c_str()))
+	if (cfg.do_obs) {
+		std::string id;
+		obs_data_release(qualidade_do_obs(id));
+		if (tem_codificador(id.c_str()))
+			o.push_back(id);
+	} else if (!cfg.codificador.empty() && tem_codificador(cfg.codificador.c_str()))
 		o.push_back(cfg.codificador);
 	for (const char *id : CODIFICADORES)
 		if (tem_codificador(id) && (o.empty() || o[0] != id))
@@ -819,8 +919,79 @@ std::vector<std::string> ordem_codificadores(void)
 	return o;
 }
 
+/* O que está em OBS → Configurações → Saída → Transmissão (modo simples ou avançado), com o limite que o OBS aplica para a
+   plataforma principal. Devolve as opções do codificador (quem chama solta) e escreve o codificador em "id". */
+obs_data_t *qualidade_do_obs(std::string &id)
+{
+	config_t *c = obs_frontend_get_profile_config();
+	if (!c)
+		return nullptr;
+	auto ini = [c](const char *secao, const char *k) {
+		const char *v = config_get_string(c, secao, k);
+		return std::string(v ? v : "");
+	};
+	obs_data_t *s = nullptr;
+	if (ini("Output", "Mode") == "Advanced") {
+		id = ini("AdvOut", "Encoder");
+		char *perfil = obs_frontend_get_current_profile_path();
+		if (perfil)
+			s = obs_data_create_from_json_file((std::string(perfil) + "/streamEncoder.json").c_str());
+		bfree(perfil);
+		if (!s)
+			s = obs_data_create();
+	} else {
+		const std::string e = ini("SimpleOutput", "StreamEncoder");
+		const bool nv = e.find("nvenc") != std::string::npos, amd = e.find("amd") != std::string::npos, qsv = e.find("qsv") != std::string::npos;
+		id = nv ? (tem_codificador("obs_nvenc_h264_tex") ? "obs_nvenc_h264_tex" : "jim_nvenc") : amd ? "h264_texture_amf" : qsv ? "obs_qsv11_v2" : "obs_x264";
+		s = obs_data_create();
+		obs_data_set_string(s, "rate_control", "CBR");
+		obs_data_set_int(s, "bitrate", (long long)config_get_uint(c, "SimpleOutput", "VBitrate"));
+		const std::string p = ini("SimpleOutput", nv ? "NVENCPreset2" : amd ? "AMDPreset" : qsv ? "QSVPreset" : "Preset");
+		if (!p.empty())
+			obs_data_set_string(s, qsv ? "target_usage" : "preset", p.c_str());
+	}
+	/* HEVC e AV1 não servem para todas as plataformas: fica a mesma taxa, em H.264 */
+	const char *cod = id.empty() ? nullptr : obs_get_encoder_codec(id.c_str());
+	if (!cod || strcmp(cod, "h264") != 0) {
+		const long long kb = obs_data_get_int(s, "bitrate");
+		obs_data_release(s);
+		s = obs_data_create();
+		if (kb > 0)
+			obs_data_set_int(s, "bitrate", kb);
+		id.clear();
+	}
+	obs_service_t *sv = obs_frontend_get_streaming_service();
+	if (sv && !config_get_bool(c, "Stream1", "IgnoreRecommended"))
+		obs_service_apply_encoder_settings(sv, s, nullptr);
+	if (obs_data_get_int(s, "keyint_sec") <= 0)
+		obs_data_set_int(s, "keyint_sec", 2);
+	return s;
+}
+
+/* altura do vídeo em pé equivalente à saída do OBS: 1080p deitado = 1080x1920 em pé; 720p = 720x1280 */
+int altura_vertical(void)
+{
+	obs_video_info ovi;
+	if (cfg.do_obs && obs_get_video_info(&ovi))
+		return ovi.output_height < 1000 ? 1280 : 1920;
+	return cfg.altura_v;
+}
+
 obs_encoder_t *criar_codificador(const std::string &id, const char *nome, int kbps, video_t *video, int fps)
 {
+	if (cfg.do_obs) { /* igual ao OBS; se o codificador dele não abrir, o próximo da lista entra com a mesma taxa */
+		std::string do_obs;
+		obs_data_t *o = qualidade_do_obs(do_obs);
+		const int kb = o ? (int)obs_data_get_int(o, "bitrate") : 0;
+		obs_encoder_t *e = o && do_obs == id ? obs_video_encoder_create(id.c_str(), nome, o, nullptr) : nullptr;
+		obs_data_release(o);
+		if (e) {
+			obs_encoder_set_video(e, video);
+			return e;
+		}
+		kbps = kb > 0 ? kb : kbps;
+		fps = 60;
+	}
 	obs_data_t *s = obs_data_create();
 	obs_data_set_string(s, "rate_control", "CBR");
 	obs_data_set_int(s, "bitrate", kbps);
@@ -1190,6 +1361,7 @@ void mandar_status(void)
 	obs_source_release(cena);
 	obs_data_set_string(d, "modo", quadro.modo.c_str());
 	obs_data_set_bool(d, "previa", janela != nullptr);
+	obs_data_set_bool(d, "dentro", dentro != nullptr);
 	mandar(d);
 	obs_data_release(d);
 }
@@ -1213,6 +1385,13 @@ bool juntar_audio(void *param, obs_source_t *s)
 	if (!(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO))
 		return true;
 	const char *nome = obs_source_get_name(s), *tipo = obs_source_get_unversioned_id(s);
+	if (tipo && strcmp(tipo, "browser_source") == 0) { /* navegador só manda som pelo OBS se essa opção estiver ligada */
+		obs_data_t *st = obs_source_get_settings(s);
+		const bool som = obs_data_get_bool(st, "reroute_audio");
+		obs_data_release(st);
+		if (!som)
+			return true;
+	}
 	obs_data_t *i = obs_data_create();
 	obs_data_set_string(i, "nome", nome ? nome : "");
 	obs_data_set_string(i, "tipo", tipo ? tipo : "");
@@ -1250,6 +1429,21 @@ void mandar_fontes(void)
 	}
 	obs_data_set_array(d, "codificadores", c);
 	obs_data_array_release(c);
+	std::string qid; /* o que o OBS usa hoje, para a doca mostrar */
+	if (obs_data_t *q = qualidade_do_obs(qid)) {
+		obs_data_t *r = obs_data_create();
+		const char *nome = qid.empty() ? nullptr : obs_encoder_get_display_name(qid.c_str());
+		obs_video_info ovi = {};
+		obs_get_video_info(&ovi);
+		obs_data_set_string(r, "nome", nome ? nome : "");
+		obs_data_set_string(r, "preset", txt(q, "preset").c_str());
+		obs_data_set_int(r, "kbps", obs_data_get_int(q, "bitrate"));
+		obs_data_set_int(r, "fps", ovi.fps_den ? (ovi.fps_num + ovi.fps_den / 2) / ovi.fps_den : 0);
+		obs_data_set_int(r, "altura", ovi.output_height < 1000 ? 1280 : 1920);
+		obs_data_set_obj(d, "qualidadeObs", r);
+		obs_data_release(r);
+		obs_data_release(q);
+	}
 	char *perfil = obs_frontend_get_current_profile_path(); /* para importar as plataformas do Aitum, se a pessoa pedir */
 	obs_data_set_string(d, "perfil", perfil ? perfil : "");
 	bfree(perfil);
@@ -1306,6 +1500,7 @@ void receber(void *param)
 		cfg.modo = txt(d, "modo");
 		cfg.codificador = txt(d, "codificador");
 		cfg.predefinicao = txt(d, "predefinicao");
+		cfg.do_obs = !obs_data_has_user_value(d, "doObs") || obs_data_get_bool(d, "doObs");
 		cfg.transicao = !obs_data_has_user_value(d, "transicao") || obs_data_get_bool(d, "transicao");
 		cfg.zoom = numero(d, "zoom", 100, 300, 100);
 		cfg.foco_x = numero(d, "focoX", 0, 100, 50);
@@ -1333,6 +1528,8 @@ void receber(void *param)
 		mandar_fontes();
 	} else if (t == "faixa") {
 		mudar_faixa(d);
+	} else if (t == "ver") {
+		abrir_dentro((int)obs_data_get_int(d, "x"), (int)obs_data_get_int(d, "y"), (int)obs_data_get_int(d, "l"), (int)obs_data_get_int(d, "a"));
 	} else if (t == "previa") {
 		if (obs_data_get_bool(d, "abrir"))
 			abrir_previa();
@@ -1350,6 +1547,7 @@ void tique(void *)
 	if (saindo)
 		return;
 	cuidar_saidas();
+	cuidar_dentro();
 	trans_andando = quadro.cena != nullptr && cfg.transicao;
 	static bool tinha = false;
 	if (trans_andando && !tinha)
@@ -1366,6 +1564,7 @@ void tique(void *)
 
 void encerrar_tudo(void)
 {
+	const uint64_t t0 = os_gettime_ns();
 	saindo = true;
 	trans_andando = false;
 	largar_transicoes();
@@ -1378,8 +1577,10 @@ void encerrar_tudo(void)
 		soltar_saida(s.get());
 	}
 	saidas.clear();
+	fechar_dentro();
 	fechar_previa();
 	faxina();
+	registrar(LOG_INFO, "encerrado em %d ms", (int)((os_gettime_ns() - t0) / 1000000));
 }
 
 void ao_evento(enum obs_frontend_event ev, void *)
@@ -1414,6 +1615,9 @@ void ao_evento(enum obs_frontend_event ev, void *)
 		trocando_colecao = false;
 		mandar_fontes();
 		vigiar_transicoes();
+		break;
+	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
+		mandar_fontes();
 		break;
 	case OBS_FRONTEND_EVENT_TRANSITION_CHANGED:
 	case OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED:
@@ -1510,6 +1714,11 @@ void multistream_iniciar(int porta)
 				obs_queue_task(OBS_TASK_UI, tique, nullptr, false);
 		}
 	});
+}
+
+void multistream_definir_doca(void *(*doca)(void))
+{
+	pegar_doca = doca;
 }
 
 void multistream_parar(void)

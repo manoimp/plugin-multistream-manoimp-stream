@@ -256,6 +256,7 @@ static void menu_sobre(void *)
 bool obs_module_load(void)
 {
 	iniciar_servidor();
+	multistream_definir_doca([]() -> void * { return g_doca ? reinterpret_cast<void *>(g_doca->winId()) : nullptr; });
 	multistream_iniciar(PORTA);
 	obs_frontend_add_event_callback(ao_evento, nullptr);
 	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Recarregar"), menu_recarregar, nullptr);
