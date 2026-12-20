@@ -25,6 +25,15 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 
 ![Tela vertical: jogando, conversando e espera](docs/prints/multistream-vertical.png)
 
+## Uso gratuito, venda proibida
+
+- ✅ **O uso é gratuito**, inclusive em lives monetizadas.
+- 🚫 **É proibido comercializar** o Impstudio × MULTISTREAM: vender, alugar, cobrar pelo acesso ou colocar em produto pago.
+- 🚫 É proibido usar o nome, os logos ou o Jarvimp em outro produto, ou pedir dinheiro em nome do projeto.
+- ❤️ **Quer apoiar?** Todo apoio é opcional e deve ser feito somente pelo Apoia.se oficial do Impstudio: [apoia.se/manoimp](https://apoia.se/manoimp).
+
+As regras completas estão em [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
+
 ## Como usar
 
 ![Aba CONTAS: um botão por plataforma](docs/prints/multistream-contas.png)
@@ -60,4 +69,5 @@ O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha,
 
 ## Licença
 
-O plugin do OBS (`src/`) usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior (ver `LICENSE`).
+- **Criações do Impstudio** (`servidor/`, telas, imagens, nomes, logos e Jarvimp): uso gratuito e venda proibida, conforme [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
+- **Plugin do OBS** (`src/`): usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior (ver [LICENSE](LICENSE)).
