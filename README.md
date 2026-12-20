@@ -12,6 +12,8 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 - **Horizontal sem pesar**: as outras plataformas recebem o mesmo vídeo que o OBS já codifica para a transmissão principal.
 - **Live vertical (1080×1920)** montada sozinha com a sua câmera, o seu jogo e a barra do canal. Codifica uma vez só para todas as plataformas verticais.
 - **Acompanha a cena do OBS**: câmera e jogo só aparecem na vertical enquanto estão na cena que está no ar. Na cena de pausa, entra a tela de espera.
+- **Música só onde pode**: marque o que é música no seu OBS e o YouTube recebe a live sem ela, enquanto a Twitch continua com tudo.
+- **A sua transição também na vertical**: ela usa sozinha a mesma do OBS, inclusive vídeo (stinger), no mesmo ponto de troca.
 - **Saúde da live**: upload, quedas e se o PC está dando conta.
 - **Título e categoria** mudam na Twitch pela doca, e o título é copiado para colar nas outras.
 - **Aparência do seu jeito**: paletas prontas, cores, fontes e cantos.
@@ -22,7 +24,7 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 ## Como usar
 
 1. No OBS: **Docas → Impstudio × MULTISTREAM**.
-2. Engrenagem → **PLATAFORMAS → + Adicionar plataforma**: escolha, cole o servidor e a chave de transmissão. A transmissão principal é a que já está em OBS → Configurações → Transmissão.
+2. Engrenagem → **CONTAS**: clique em **Conectar** na plataforma. A Twitch entra com a sua conta; as outras abrem a página oficial para você copiar a chave e colar no campo que já fica pronto. A transmissão principal é a que já está em OBS → Configurações → Transmissão.
 3. Para a vertical, engrenagem → **VERTICAL**: escolha a câmera e o jogo, e clique em **Ver a live vertical de verdade** para conferir.
 4. **ENTRAR AO VIVO**.
 

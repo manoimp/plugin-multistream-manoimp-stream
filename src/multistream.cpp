@@ -30,6 +30,7 @@ void multistream_parar(void) {}
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <graphics/graphics.h>
+#include <graphics/matrix4.h>
 #include <media-io/video-io.h>
 #include <util/platform.h>
 /* util/threading.h usa intrínsecas só do MSVC; daqui só interessa esta função */
@@ -73,6 +74,7 @@ struct Encerrada { /* como a última tentativa terminou: a doca mostra o motivo 
 struct Config {
 	std::string camera, jogo, modo = "auto", codificador, predefinicao;
 	int zoom = 100, foco_x = 50, foco_y = 50;
+	bool transicao = true; /* a vertical usa a mesma transição do OBS */
 	int kbps_v = 6000, kbps_h = 6000, fps_v = 60, altura_v = 1920;
 };
 
@@ -91,12 +93,24 @@ struct Quadro { /* a composição vertical */
 	std::string nome_cam, nome_jogo, modo;
 	uint32_t cam_l = 0, cam_a = 0;
 	int zoom = 0, fx = 0, fy = 0;
+	obs_source_t *foto = nullptr, *midia = nullptr; /* transição: foto da tela antiga e o vídeo (stinger) */
+	obs_sceneitem_t *i_foto = nullptr, *i_video = nullptr;
+	std::string video_caminho;
 	obs_view_t *visao = nullptr;
 	video_t *video = nullptr;
 } quadro;
 
 HWND janela = nullptr; /* prévia da live vertical */
 obs_display_t *tela = nullptr;
+
+/* a transição do OBS que está acontecendo agora (só a thread da interface mexe; "pendente" é o aviso imediato) */
+struct Transicao {
+	bool ativa = false, trocou = false, video = false;
+	std::string modo;
+	uint64_t inicio = 0, troca = 0, fim = 0, soltar_ate = 0;
+} trans;
+std::atomic<bool> trans_pendente{false};
+std::vector<obs_weak_source_t *> vigiadas; /* transições do OBS em que já pedimos para ser avisados */
 
 bool trocando_colecao = false, principal_iniciando = false;
 uint64_t princ_bytes = 0, princ_em = 0, princ_desde = 0;
@@ -212,6 +226,9 @@ void enquadrar_camera(float x, float y, float w, float h, uint32_t sl, uint32_t 
 }
 
 /* Só mostra na vertical o que está no ar na cena principal: se a câmera sai da cena (Volto Já), sai daqui também. */
+void mandar_status(void);
+void limpar_transicao(void);
+
 std::string modo_certo(bool cam, bool jogo)
 {
 	if (cfg.modo == "espera" || (!cam && !jogo))
@@ -231,13 +248,14 @@ bool no_ar(obs_weak_source_t *w)
 	return ok;
 }
 
-void arrumar_quadro(void)
+/* modo_fixo: durante uma transição, quem diz a tela certa é a cena de destino */
+void arrumar_quadro(const std::string *modo_fixo = nullptr)
 {
-	if (!quadro.cena)
+	if (!quadro.cena || (!modo_fixo && (trans.ativa || trans_pendente)))
 		return;
 	cuidar_fonte(cfg.camera, quadro.nome_cam, quadro.i_cam, quadro.cam);
 	cuidar_fonte(cfg.jogo, quadro.nome_jogo, quadro.i_jogo, quadro.jogo);
-	const std::string modo = modo_certo(no_ar(quadro.cam), no_ar(quadro.jogo));
+	const std::string modo = modo_fixo ? *modo_fixo : modo_certo(no_ar(quadro.cam), no_ar(quadro.jogo));
 
 	obs_source_t *c = pegar(quadro.cam);
 	const uint32_t sl = c ? obs_source_get_width(c) : 0, sa = c ? obs_source_get_height(c) : 0;
@@ -264,7 +282,7 @@ void arrumar_quadro(void)
 		obs_sceneitem_set_visible(quadro.i_jogo, com_jogo);
 	if (mudou) {
 		quadro.modo = modo;
-		pedir_status = true;
+		mandar_status(); /* a tela /vertical muda junto, sem esperar o próximo segundo */
 	}
 }
 
@@ -331,11 +349,363 @@ void desmontar_quadro(void)
 {
 	if (!quadro.cena || quadro.visao || janela)
 		return;
+	limpar_transicao();
+	obs_source_release(quadro.foto);
+	obs_source_release(quadro.midia);
 	soltar_item(quadro.i_cam, quadro.cam);
 	soltar_item(quadro.i_jogo, quadro.jogo);
 	obs_source_release(quadro.pagina);
 	obs_scene_release(quadro.cena);
 	quadro = Quadro();
+}
+
+/* ------------------------------------------------------------------ transição: a mesma do OBS, na vertical
+   Vídeo (stinger): toca o mesmo arquivo em tela cheia, sem esticar (o centro do vídeo), e troca a tela no mesmo ponto.
+   As outras (esmaecer, deslizar, empurrar...): uma foto da tela antiga some por cima da nova. Corte seco continua seco. */
+struct Foto { /* fonte interna que desenha a foto */
+	gs_texrender_t *tr = nullptr;
+	std::atomic<bool> tem{false};
+	std::atomic<uint64_t> inicio{0};
+	std::atomic<int> dur{0}, dx{0}, dy{0}; /* dx/dy diferente de 0 = sai deslizando */
+};
+gs_effect_t *efeito_foto = nullptr;
+Foto *foto_atual = nullptr;
+
+const char *EFEITO_FOTO = R"(
+uniform float4x4 ViewProj; uniform texture2d image; uniform float alfa;
+sampler_state amostra { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+V vs(V v) { V o; o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); o.uv = v.uv; return o; }
+float4 ps(V v) : TARGET { return float4(image.Sample(amostra, v.uv).rgb * alfa, alfa); }
+technique Draw { pass { vertex_shader = vs(v); pixel_shader = ps(v); } }
+)";
+
+const char *foto_nome(void *)
+{
+	return "Impstudio: foto da transição";
+}
+void *foto_criar(obs_data_t *, obs_source_t *)
+{
+	auto *f = new Foto();
+	obs_enter_graphics();
+	f->tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+	if (!efeito_foto) {
+		char *erro = nullptr;
+		efeito_foto = gs_effect_create(EFEITO_FOTO, "impstudio-foto", &erro);
+		if (erro)
+			registrar(LOG_WARNING, "efeito da transição: %s", erro);
+		bfree(erro);
+	}
+	obs_leave_graphics();
+	foto_atual = f;
+	return f;
+}
+void foto_destruir(void *d)
+{
+	auto *f = static_cast<Foto *>(d);
+	if (foto_atual == f)
+		foto_atual = nullptr;
+	obs_enter_graphics();
+	gs_texrender_destroy(f->tr);
+	obs_leave_graphics();
+	delete f;
+}
+void foto_desenhar(void *d, gs_effect_t *)
+{
+	auto *f = static_cast<Foto *>(d);
+	gs_texture_t *t = f->tem && efeito_foto ? gs_texrender_get_texture(f->tr) : nullptr;
+	if (!t)
+		return;
+	const uint64_t ini = f->inicio, agora = obs_get_video_frame_time();
+	const float p = agora <= ini || !f->dur ? 0.f : std::min(1.f, (float)(agora - ini) / 1e6f / (float)f->dur);
+	if (p >= 1.f)
+		return;
+	const float s = p * p * (3.f - 2.f * p); /* começa e termina suave */
+	const bool desliza = f->dx || f->dy;
+	const bool srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(false);
+	gs_effect_set_texture(gs_effect_get_param_by_name(efeito_foto, "image"), t);
+	gs_effect_set_float(gs_effect_get_param_by_name(efeito_foto, "alfa"), desliza ? 1.f : 1.f - s);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	gs_matrix_push();
+	if (desliza)
+		gs_matrix_translate3f(s * f->dx * (float)LARG, s * f->dy * (float)ALT, 0.f);
+	while (gs_effect_loop(efeito_foto, "Draw"))
+		gs_draw_sprite(t, 0, LARG, ALT);
+	gs_matrix_pop();
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(srgb);
+}
+uint32_t foto_l(void *)
+{
+	return LARG;
+}
+uint32_t foto_a(void *)
+{
+	return ALT;
+}
+void registrar_foto(void)
+{
+	obs_source_info i = {};
+	i.id = "impstudio_multistream_foto";
+	i.type = OBS_SOURCE_TYPE_INPUT;
+	i.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW | OBS_SOURCE_CAP_DISABLED; /* não aparece na lista de fontes */
+	i.get_name = foto_nome;
+	i.create = foto_criar;
+	i.destroy = foto_destruir;
+	i.video_render = foto_desenhar;
+	i.get_width = foto_l;
+	i.get_height = foto_a;
+	obs_register_source(&i);
+}
+
+bool fotografar(int dur, int dx, int dy)
+{
+	if (!quadro.foto) {
+		quadro.foto = obs_source_create_private("impstudio_multistream_foto", "impstudio-vertical-foto", nullptr);
+		quadro.i_foto = quadro.foto ? obs_scene_add(quadro.cena, quadro.foto) : nullptr;
+	}
+	Foto *f = foto_atual;
+	if (!quadro.i_foto || !f)
+		return false;
+	obs_sceneitem_set_visible(quadro.i_foto, false);
+	f->tem = false;
+	obs_enter_graphics();
+	gs_texrender_reset(f->tr);
+	if (gs_texrender_begin(f->tr, LARG, ALT)) {
+		vec4 preto;
+		vec4_zero(&preto);
+		gs_clear(GS_CLEAR_COLOR, &preto, 0.f, 0);
+		gs_ortho(0.f, (float)LARG, 0.f, (float)ALT, -100.f, 100.f);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+		obs_source_video_render(obs_scene_get_source(quadro.cena));
+		gs_blend_state_pop();
+		gs_texrender_end(f->tr);
+		f->tem = true;
+	}
+	obs_leave_graphics();
+	f->dur = dur;
+	f->dx = dx;
+	f->dy = dy;
+	f->inicio = os_gettime_ns() + 100000000ULL; /* espera a tela nova se arrumar por baixo antes de começar a sair */
+	obs_sceneitem_set_order(quadro.i_foto, OBS_ORDER_MOVE_TOP);
+	obs_sceneitem_set_visible(quadro.i_foto, f->tem);
+	return f->tem;
+}
+
+/* deixa o vídeo da transição carregado antes da primeira troca, para entrar junto com a horizontal */
+bool preparar_video(obs_data_t *st)
+{
+	const std::string cam = txt(st, "path");
+	if (cam.empty() || obs_data_get_bool(st, "track_matte_enabled")) /* vídeo com máscara separada: usa a foto */
+		return false;
+	if (quadro.i_video && cam == quadro.video_caminho)
+		return true;
+	if (quadro.i_video) {
+		obs_sceneitem_remove(quadro.i_video);
+		quadro.i_video = nullptr;
+		obs_source_release(quadro.midia);
+		quadro.midia = nullptr;
+	}
+	obs_data_t *m = obs_data_create();
+	obs_data_set_string(m, "local_file", cam.c_str());
+	obs_data_set_bool(m, "is_local_file", true);
+	obs_data_set_bool(m, "looping", false);
+	obs_data_set_bool(m, "restart_on_activate", false);
+	obs_data_set_bool(m, "close_when_inactive", false);
+	obs_data_set_bool(m, "clear_on_media_end", true);
+	obs_data_set_bool(m, "hw_decode", obs_data_get_bool(st, "hw_decode"));
+	quadro.midia = obs_source_create_private("ffmpeg_source", "impstudio-vertical-transicao", m);
+	obs_data_release(m);
+	if (!quadro.midia)
+		return false;
+	obs_source_set_audio_mixers(quadro.midia, 0); /* o som da transição já sai pela horizontal */
+	quadro.i_video = obs_scene_add(quadro.cena, quadro.midia);
+	quadro.video_caminho = cam;
+	if (!quadro.i_video)
+		return false;
+	obs_sceneitem_set_visible(quadro.i_video, false);
+	encaixar(quadro.i_video, 0, 0, LARG, ALT, OBS_BOUNDS_SCALE_OUTER); /* preenche a altura; as laterais passam da tela */
+	return true;
+}
+
+void limpar_transicao(void)
+{
+	if (quadro.i_video)
+		obs_sceneitem_set_visible(quadro.i_video, false);
+	if (quadro.i_foto)
+		obs_sceneitem_set_visible(quadro.i_foto, false);
+	if (foto_atual)
+		foto_atual->tem = false;
+	trans = Transicao();
+	trans_pendente = false;
+}
+
+struct Busca {
+	obs_source_t *quem;
+	bool achou;
+};
+void procurar(obs_source_t *, obs_source_t *filho, void *p)
+{
+	auto *b = static_cast<Busca *>(p);
+	if (filho == b->quem)
+		b->achou = true;
+}
+bool cena_tem(obs_source_t *cena, obs_weak_source_t *w)
+{
+	obs_source_t *s = pegar(w);
+	Busca b = {s, s && s == cena};
+	if (s && cena)
+		obs_source_enum_active_tree(cena, procurar, &b);
+	obs_source_release(s);
+	return b.achou;
+}
+
+/* roda na interface assim que o OBS começa a trocar de cena */
+void comecar_transicao(void *param)
+{
+	auto *w = static_cast<obs_weak_source_t *>(param);
+	obs_source_t *t = obs_weak_source_get_source(w);
+	obs_weak_source_release(w);
+	if (!t || saindo || !quadro.cena || !cfg.transicao || trocando_colecao) {
+		trans_pendente = false;
+		obs_source_release(t);
+		return;
+	}
+	const std::string id = obs_source_get_unversioned_id(t);
+	obs_source_t *destino = obs_transition_get_source(t, OBS_TRANSITION_SOURCE_B);
+	const std::string modo = modo_certo(cena_tem(destino, quadro.cam), cena_tem(destino, quadro.jogo));
+	obs_source_release(destino);
+	obs_data_t *st = obs_source_get_settings(t);
+	const uint64_t agora = os_gettime_ns();
+	limpar_transicao();
+	trans.modo = modo;
+	trans.inicio = trans.troca = agora;
+	if (id == "obs_stinger_transition" && preparar_video(st)) {
+		double ponto = (double)obs_data_get_int(st, "transition_point");
+		obs_video_info ovi;
+		if (obs_data_get_int(st, "tp_type") == 1 && obs_get_video_info(&ovi)) /* ponto em quadros, não em milissegundos */
+			ponto = ponto * 1000.0 * ovi.fps_den / ovi.fps_num;
+		trans.video = true;
+		trans.troca = agora + (uint64_t)(std::max(0.0, ponto) * 1e6);
+		trans.fim = trans.troca + 15000000000ULL; /* termina quando o vídeo acabar; isto é só um limite */
+		obs_sceneitem_set_order(quadro.i_video, OBS_ORDER_MOVE_TOP);
+		obs_sceneitem_set_visible(quadro.i_video, true);
+		obs_source_media_restart(quadro.midia);
+	} else if (id != "cut_transition" && modo != quadro.modo) {
+		const int dur = id == "obs_stinger_transition" ? 400 : std::max(100, std::min(5000, obs_frontend_get_transition_duration()));
+		int dx = 0, dy = 0;
+		if (id == "slide_transition" || id == "swipe_transition") {
+			const std::string dir = txt(st, "direction");
+			dx = dir == "right" ? 1 : dir == "up" || dir == "down" ? 0 : -1;
+			dy = dir == "up" ? -1 : dir == "down" ? 1 : 0;
+		}
+		fotografar(dur, dx, dy);
+		trans.fim = agora + ((uint64_t)dur + 150) * 1000000ULL;
+	} else {
+		trans.fim = agora + (uint64_t)std::max(50, obs_frontend_get_transition_duration()) * 1000000ULL;
+	}
+	trans.ativa = true;
+	trans_pendente = false;
+	if (trans.troca <= agora) {
+		trans.trocou = true;
+		arrumar_quadro(&trans.modo);
+	}
+	obs_data_release(st);
+	obs_source_release(t);
+}
+
+void andar_transicao(void)
+{
+	if (!trans.ativa)
+		return;
+	const uint64_t agora = os_gettime_ns();
+	if (trans.soltar_ate) {
+		/* O desenho acabou, mas o OBS ainda pode manter a cena antiga ativa por uns instantes. Segura a tela de destino
+		   até ela sair de vez: sem isso a câmera reaparecia por um momento ao entrar no Volto Já. */
+		if (modo_certo(no_ar(quadro.cam), no_ar(quadro.jogo)) == trans.modo || agora > trans.soltar_ate) {
+			trans = Transicao();
+			arrumar_quadro();
+		}
+		return;
+	}
+	if (!trans.trocou && agora >= trans.troca) {
+		trans.trocou = true;
+		arrumar_quadro(&trans.modo);
+	}
+	bool acabou = agora >= trans.fim;
+	if (trans.video && trans.trocou && !acabou) {
+		const enum obs_media_state e = obs_source_media_get_state(quadro.midia);
+		acabou = (e == OBS_MEDIA_STATE_ENDED || e == OBS_MEDIA_STATE_STOPPED || e == OBS_MEDIA_STATE_ERROR) && agora > trans.inicio + 200000000ULL;
+	}
+	if (acabou) {
+		const std::string modo = trans.modo;
+		const bool pendente = trans_pendente; /* outra troca de cena já pode ter começado */
+		limpar_transicao();
+		trans_pendente = pendente;
+		trans.ativa = trans.trocou = true;
+		trans.modo = modo;
+		trans.soltar_ate = agora + 3000000000ULL;
+	}
+}
+
+std::atomic<bool> passo_na_fila{false};
+void passo(void *)
+{
+	passo_na_fila = false;
+	if (!saindo)
+		andar_transicao();
+}
+std::atomic<bool> trans_andando{false};
+void cada_quadro(void *, float)
+{
+	if (trans_andando && !passo_na_fila.exchange(true))
+		obs_queue_task(OBS_TASK_UI, passo, nullptr, false);
+}
+
+void ao_transicionar(void *, calldata_t *cd)
+{
+	obs_source_t *t = static_cast<obs_source_t *>(calldata_ptr(cd, "source"));
+	if (!t || saindo || !trans_andando)
+		return;
+	trans_pendente = true; /* segura a tela atual até a interface tratar (logo em seguida) */
+	obs_queue_task(OBS_TASK_UI, comecar_transicao, obs_source_get_weak_source(t), false);
+}
+
+void largar_transicoes(void)
+{
+	for (auto *w : vigiadas) {
+		if (obs_source_t *t = obs_weak_source_get_source(w)) {
+			signal_handler_disconnect(obs_source_get_signal_handler(t), "transition_start", ao_transicionar, nullptr);
+			obs_source_release(t);
+		}
+		obs_weak_source_release(w);
+	}
+	vigiadas.clear();
+}
+/* pede aviso a todas as transições do OBS (a pessoa pode usar mais de uma) e já carrega o vídeo da atual */
+void vigiar_transicoes(void)
+{
+	if (trocando_colecao)
+		return;
+	largar_transicoes();
+	obs_frontend_source_list l = {};
+	obs_frontend_get_transitions(&l);
+	for (size_t i = 0; i < l.sources.num; i++) {
+		signal_handler_connect(obs_source_get_signal_handler(l.sources.array[i]), "transition_start", ao_transicionar, nullptr);
+		vigiadas.push_back(obs_source_get_weak_source(l.sources.array[i]));
+	}
+	obs_frontend_source_list_free(&l);
+	obs_source_t *t = obs_frontend_get_current_transition();
+	if (t && quadro.cena && cfg.transicao && strcmp(obs_source_get_unversioned_id(t), "obs_stinger_transition") == 0) {
+		obs_data_t *st = obs_source_get_settings(t);
+		if (!trans.ativa)
+			preparar_video(st);
+		obs_data_release(st);
+	}
+	obs_source_release(t);
 }
 
 /* ------------------------------------------------------------------ prévia (janela) */
@@ -837,6 +1207,22 @@ bool juntar_fonte(void *param, obs_source_t *s)
 	return true;
 }
 
+/* fontes que têm som, com as faixas (1 a 6) em que cada uma sai: serve para achar ou preparar a faixa sem música */
+bool juntar_audio(void *param, obs_source_t *s)
+{
+	if (!(obs_source_get_output_flags(s) & OBS_SOURCE_AUDIO))
+		return true;
+	const char *nome = obs_source_get_name(s), *tipo = obs_source_get_unversioned_id(s);
+	obs_data_t *i = obs_data_create();
+	obs_data_set_string(i, "nome", nome ? nome : "");
+	obs_data_set_string(i, "tipo", tipo ? tipo : "");
+	obs_data_set_int(i, "faixas", obs_source_get_audio_mixers(s) & 63);
+	obs_data_set_bool(i, "mudo", obs_source_muted(s));
+	obs_data_array_push_back(static_cast<obs_data_array_t *>(param), i);
+	obs_data_release(i);
+	return true;
+}
+
 void mandar_fontes(void)
 {
 	obs_data_t *d = obs_data_create();
@@ -846,6 +1232,10 @@ void mandar_fontes(void)
 	obs_enum_scenes(juntar_fonte, l);
 	obs_data_set_array(d, "fontes", l);
 	obs_data_array_release(l);
+	obs_data_array_t *au = obs_data_array_create();
+	obs_enum_sources(juntar_audio, au);
+	obs_data_set_array(d, "audios", au);
+	obs_data_array_release(au);
 
 	obs_data_array_t *c = obs_data_array_create();
 	for (const char *id : CODIFICADORES) {
@@ -875,6 +1265,32 @@ int numero(obs_data_t *d, const char *k, int a, int b, int padrao)
 	return std::max(a, std::min(b, (int)obs_data_get_int(d, k)));
 }
 
+/* só quando a pessoa clica em Preparar: liga ou desliga fontes numa faixa (as outras faixas ficam como estão) */
+void mudar_faixa(obs_data_t *d)
+{
+	const int n = (int)obs_data_get_int(d, "faixa");
+	if (n < 2 || n > 6) /* a 1 é a da live: nunca mexe nela */
+		return;
+	const uint32_t bit = 1u << (n - 1);
+	for (const char *lista : {"ligar", "desligar"}) {
+		obs_data_array_t *l = obs_data_get_array(d, lista);
+		for (size_t i = 0; i < obs_data_array_count(l); i++) {
+			obs_data_t *o = obs_data_array_item(l, i);
+			obs_source_t *s = obs_get_source_by_name(txt(o, "nome").c_str());
+			if (s) {
+				const uint32_t m = obs_source_get_audio_mixers(s);
+				obs_source_set_audio_mixers(s, lista[0] == 'l' ? m | bit : m & ~bit);
+				obs_source_release(s);
+			}
+			obs_data_release(o);
+		}
+		obs_data_array_release(l);
+	}
+	registrar(LOG_INFO, "faixa %d preparada sem música", n);
+	obs_frontend_save();
+	mandar_fontes();
+}
+
 void receber(void *param)
 {
 	std::unique_ptr<std::string> linha(static_cast<std::string *>(param));
@@ -890,6 +1306,7 @@ void receber(void *param)
 		cfg.modo = txt(d, "modo");
 		cfg.codificador = txt(d, "codificador");
 		cfg.predefinicao = txt(d, "predefinicao");
+		cfg.transicao = !obs_data_has_user_value(d, "transicao") || obs_data_get_bool(d, "transicao");
 		cfg.zoom = numero(d, "zoom", 100, 300, 100);
 		cfg.foco_x = numero(d, "focoX", 0, 100, 50);
 		cfg.foco_y = numero(d, "focoY", 0, 100, 50);
@@ -914,6 +1331,8 @@ void receber(void *param)
 			obs_frontend_streaming_stop();
 	} else if (t == "fontes") {
 		mandar_fontes();
+	} else if (t == "faixa") {
+		mudar_faixa(d);
 	} else if (t == "previa") {
 		if (obs_data_get_bool(d, "abrir"))
 			abrir_previa();
@@ -931,6 +1350,13 @@ void tique(void *)
 	if (saindo)
 		return;
 	cuidar_saidas();
+	trans_andando = quadro.cena != nullptr && cfg.transicao;
+	static bool tinha = false;
+	if (trans_andando && !tinha)
+		vigiar_transicoes();
+	tinha = trans_andando;
+	if (!trans_andando && (trans.ativa || trans_pendente))
+		limpar_transicao();
 	arrumar_quadro();
 	if (pedir_status.exchange(false) || ++n >= 4) {
 		n = 0;
@@ -941,6 +1367,8 @@ void tique(void *)
 void encerrar_tudo(void)
 {
 	saindo = true;
+	trans_andando = false;
+	largar_transicoes();
 	for (auto &s : saidas)
 		obs_output_force_stop(s->saida);
 	const uint64_t ate = os_gettime_ns() + 3000000000ULL;
@@ -976,6 +1404,8 @@ void ao_evento(enum obs_frontend_event ev, void *)
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP: /* o OBS vai apagar as fontes: solta as que usamos */
 		trocando_colecao = true;
+		limpar_transicao();
+		largar_transicoes();
 		soltar_item(quadro.i_cam, quadro.cam);
 		soltar_item(quadro.i_jogo, quadro.jogo);
 		break;
@@ -983,6 +1413,11 @@ void ao_evento(enum obs_frontend_event ev, void *)
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		trocando_colecao = false;
 		mandar_fontes();
+		vigiar_transicoes();
+		break;
+	case OBS_FRONTEND_EVENT_TRANSITION_CHANGED:
+	case OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED:
+		vigiar_transicoes();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
 		arrumar_quadro();
@@ -1057,6 +1492,8 @@ void multistream_iniciar(int porta)
 	WSADATA w;
 	WSAStartup(MAKEWORD(2, 2), &w);
 	porta_srv = porta;
+	registrar_foto();
+	obs_add_tick_callback(cada_quadro, nullptr);
 	obs_frontend_add_event_callback(ao_evento, nullptr);
 	th_rede = std::thread([]() {
 		os_set_thread_name("impstudio-multistream");
@@ -1079,6 +1516,13 @@ void multistream_parar(void)
 {
 	saindo = true;
 	obs_frontend_remove_event_callback(ao_evento, nullptr);
+	obs_remove_tick_callback(cada_quadro, nullptr);
+	if (efeito_foto) {
+		obs_enter_graphics();
+		gs_effect_destroy(efeito_foto);
+		obs_leave_graphics();
+		efeito_foto = nullptr;
+	}
 	{
 		std::lock_guard<std::mutex> l(trava_soquete);
 		if (soquete != INVALID_SOCKET)
