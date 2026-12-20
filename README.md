@@ -1,0 +1,55 @@
+# Impstudio × MULTISTREAM · plugin do OBS Studio
+
+**Desenvolvido pelo Impstudio através de codificação de IA**
+
+Uma live em várias plataformas, na horizontal e na vertical ao mesmo tempo. Windows, OBS 30 ou mais novo.
+
+Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço RTMP, na horizontal e na **vertical** ao mesmo tempo.
+
+![Doca do Multistream](docs/prints/multistream.png)
+
+- **Um botão** entra ao vivo em tudo e outro encerra tudo. Cada plataforma também liga e desliga sozinha, sem derrubar as outras.
+- **Horizontal sem pesar**: as outras plataformas recebem o mesmo vídeo que o OBS já codifica para a transmissão principal.
+- **Live vertical (1080×1920)** montada sozinha com a sua câmera, o seu jogo e a barra do canal. Codifica uma vez só para todas as plataformas verticais.
+- **Acompanha a cena do OBS**: câmera e jogo só aparecem na vertical enquanto estão na cena que está no ar. Na cena de pausa, entra a tela de espera.
+- **Saúde da live**: upload, quedas e se o PC está dando conta.
+- **Título e categoria** mudam na Twitch pela doca, e o título é copiado para colar nas outras.
+- **Aparência do seu jeito**: paletas prontas, cores, fontes e cantos.
+- **Traz do Aitum** as plataformas que você já tinha lá, se quiser.
+
+![Tela vertical: jogando, conversando e espera](docs/prints/multistream-vertical.png)
+
+## Como usar
+
+1. No OBS: **Docas → Impstudio × MULTISTREAM**.
+2. Engrenagem → **PLATAFORMAS → + Adicionar plataforma**: escolha, cole o servidor e a chave de transmissão. A transmissão principal é a que já está em OBS → Configurações → Transmissão.
+3. Para a vertical, engrenagem → **VERTICAL**: escolha a câmera e o jogo, e clique em **Ver a live vertical de verdade** para conferir.
+4. **ENTRAR AO VIVO**.
+
+Não sabe onde fica a chave? O botão **Como fazer** abre um passo a passo de cada plataforma dentro da própria doca, com atalhos para as páginas certas, e marca sozinho o que já está pronto.
+
+![Passo a passo: começar, YouTube, TikTok e Instagram](docs/prints/multistream-guia.png)
+
+## Bom saber
+
+- **Chave de transmissão é como uma senha.** Ela fica só no seu PC, em `multistream.json` na pasta de configuração do plugin, e nunca aparece na doca, na live nem no registro do OBS.
+- **Upload**: cada plataforma soma o próprio bitrate. Quatro horizontais e duas verticais a 6 Mbps pedem uns 37 Mbps, e é bom ter folga.
+- A vertical é um segundo vídeo e usa mais a placa. Se o painel mostrar **Puxado**, use 720×1280 ou 30 quadros em **QUALIDADE**.
+- **TikTok** não libera chave de transmissão para toda conta. **TikTok e Instagram** dão uma chave nova a cada live: cole a do dia na linha deles. **X** pede o X Premium.
+- **Kick**: quem é do programa de parceiros precisa ativar o aviso de multistream na Kick quando também está na Twitch ou no YouTube.
+- Não use a mesma chave em dois plugins ao mesmo tempo. Se ela já estiver no ar, o Multistream avisa e não liga.
+
+## Com o Impstudio × MULTICHAT
+
+O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha, sem configurar nada, o **chat**, a **mensagem fixada**, o **Jarvimp**, o **último membro** e as **mesmas cores** na live vertical.
+
+## Desenvolvimento
+
+- `src/`: o plugin (doca, servidor local e motor de transmissão).
+- `servidor/`: a doca, a tela vertical e as regras. Sem dependências além do Node.
+- **Testar sem o OBS:** `node servidor/server.js --demo` e abra `http://127.0.0.1:8825/multistream`.
+- **Compilação:** GitHub Actions. Uma tag `v1.2.3` gera a Release com o instalador; uma tag com `-` gera uma versão de teste.
+
+## Licença
+
+O plugin do OBS (`src/`) usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior (ver `LICENSE`).
