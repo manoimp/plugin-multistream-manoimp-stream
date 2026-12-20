@@ -11,7 +11,8 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 - **Um botão** entra ao vivo em tudo e outro encerra tudo. Cada plataforma também liga e desliga sozinha, sem derrubar as outras.
 - **Horizontal sem pesar**: as outras plataformas recebem o mesmo vídeo que o OBS já codifica para a transmissão principal.
 - **Live vertical (1080×1920)** montada sozinha com a sua câmera, o seu jogo e a barra do canal. Codifica uma vez só para todas as plataformas verticais.
-- **VER A LIVE**: um botão troca o painel pela live vertical ao vivo, dentro da própria doca. Também abre em janela separada.
+- **VER A LIVE**: um botão troca o painel pela live vertical ao vivo, dentro da própria doca.
+- **Doca Impstudio × VERTICAL**: só a live em pé, para encaixar no OBS ao lado do preview 16:9 e acompanhar as duas.
 - **Acompanha a cena do OBS**: câmera e jogo só aparecem na vertical enquanto estão na cena que está no ar. Na cena de pausa, entra a tela de espera.
 - **Música só onde pode**: marque o que é música no seu OBS e o YouTube recebe a live sem ela, enquanto a Twitch continua com tudo.
 - **A sua transição também na vertical**: ela usa sozinha a mesma do OBS, inclusive vídeo (stinger), no mesmo ponto de troca.

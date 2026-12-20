@@ -19,7 +19,9 @@ License, or (at your option) any later version.
 #include <util/platform.h>
 #include <util/bmem.h>
 
+#include <QDockWidget>
 #include <QMainWindow>
+#include <QPaintEngine>
 #include <QMessageBox>
 #include <QDesktopServices>
 #include <QUrl>
@@ -44,6 +46,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "pt-BR")
 #define PORTA 8825
 #define BASE_URL "http://127.0.0.1:8825"
 #define DOCA_ID "manoimp_multistream_doca"
+#define DOCA_V_ID "manoimp_multistream_vertical"
 #define CREDITO "Desenvolvido pelo Impstudio através de codificação de IA"
 
 static QCef *g_cef = nullptr;
@@ -175,6 +178,62 @@ static void alinhar_doca(QCefWidget *doca)
 }
 #endif
 
+/* Doca Impstudio × VERTICAL: uma janela vazia onde o motor desenha a live em pé (multistream.cpp) */
+class TelaVertical : public QWidget {
+public:
+	explicit TelaVertical(QWidget *pai) : QWidget(pai)
+	{
+		setAttribute(Qt::WA_NativeWindow);
+		setAttribute(Qt::WA_DontCreateNativeAncestors);
+		setAttribute(Qt::WA_PaintOnScreen);
+		setAttribute(Qt::WA_NoSystemBackground);
+		setMinimumSize(120, 200);
+	}
+	QSize sizeHint() const override { return QSize(300, 533); }
+	QPaintEngine *paintEngine() const override { return nullptr; }
+
+protected:
+	void resizeEvent(QResizeEvent *e) override
+	{
+		QWidget::resizeEvent(e);
+		multistream_doca_mudou();
+	}
+	void showEvent(QShowEvent *e) override
+	{
+		QWidget::showEvent(e);
+		QTimer::singleShot(0, []() { multistream_doca_mudou(); });
+	}
+};
+static QPointer<TelaVertical> g_vertical;
+
+static QDockWidget *moldura_vertical(void)
+{
+	for (QWidget *p = g_vertical; p; p = p->parentWidget())
+		if (auto *d = qobject_cast<QDockWidget *>(p))
+			return d;
+	return nullptr;
+}
+
+static void criar_doca_vertical(void)
+{
+	g_vertical = new TelaVertical(static_cast<QWidget *>(obs_frontend_get_main_window()));
+	obs_frontend_add_dock_by_id(DOCA_V_ID, obs_module_text("Doca.Vertical"), g_vertical.data());
+	DocaVertical d = {};
+	d.janela = []() -> void * { return g_vertical ? reinterpret_cast<void *>(g_vertical->winId()) : nullptr; };
+	d.mostrar = [](bool sim) {
+		if (QDockWidget *m = moldura_vertical()) {
+			m->setVisible(sim);
+			if (sim)
+				m->raise();
+		}
+	};
+	d.aberta = []() {
+		QDockWidget *m = moldura_vertical();
+		return m && !m->isHidden();
+	};
+	multistream_definir_doca_vertical(d);
+}
+
 static void criar_doca(void)
 {
 	if (g_doca)
@@ -211,8 +270,10 @@ static void criar_doca_quando_pronto(int tentativas)
 
 static void ao_evento(enum obs_frontend_event ev, void *)
 {
-	if (ev == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+	if (ev == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+		criar_doca_vertical();
 		criar_doca_quando_pronto(30);
+	}
 }
 
 /* ------------------------------------------------------------------ menu Ferramentas */
@@ -247,7 +308,7 @@ static void menu_sobre(void *)
 	QMessageBox::about(static_cast<QWidget *>(obs_frontend_get_main_window()), "Impstudio × MULTISTREAM",
 			   QString::fromUtf8("<b>Impstudio × MULTISTREAM</b> v%1<br><br>"
 					     "Uma live em várias plataformas, na horizontal e na vertical.<br><br>"
-					     "Doca: <b>Docas → Impstudio × MULTISTREAM</b><br><br>"
+					     "Docas: <b>Impstudio × MULTISTREAM</b> e <b>Impstudio × VERTICAL</b><br><br>"
 					     "<i>" CREDITO "</i>")
 				   .arg(QString::fromUtf8(PLUGIN_VERSION)));
 }

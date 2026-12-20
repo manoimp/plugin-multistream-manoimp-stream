@@ -19,6 +19,8 @@ Licença: GNU GPL v2 ou posterior (ver LICENSE).
 #ifndef _WIN32
 void multistream_iniciar(int) {}
 void multistream_definir_doca(void *(*)(void)) {}
+void multistream_definir_doca_vertical(DocaVertical) {}
+void multistream_doca_mudou(void) {}
 void multistream_parar(void) {}
 #else
 
@@ -103,12 +105,19 @@ struct Quadro { /* a composição vertical */
 	video_t *video = nullptr;
 } quadro;
 
-HWND janela = nullptr; /* prévia da live vertical */
-obs_display_t *tela = nullptr;
-HWND dentro = nullptr; /* a mesma imagem, dentro da doca (modo VER A LIVE) */
-obs_display_t *tela_dentro = nullptr;
-bool dentro_visivel = false;
+/* A live vertical desenhada dentro de uma janela do OBS. São duas: no painel (VER A LIVE) e na doca Impstudio × VERTICAL. */
+struct Encaixe {
+	HWND h = nullptr;
+	obs_display_t *tela = nullptr;
+	bool visivel = false;
+	void abrir(HWND pai, int x, int y, int l, int a);
+	void fechar(void);
+	void mostrar(bool sim);
+	void cuidar(void);
+};
+Encaixe no_painel, na_doca;
 void *(*pegar_doca)(void) = nullptr;
+DocaVertical doca_v = {};
 
 /* a transição do OBS que está acontecendo agora (só a thread da interface mexe; "pendente" é o aviso imediato) */
 struct Transicao {
@@ -355,7 +364,7 @@ void desligar_video_vertical(void)
 
 void desmontar_quadro(void)
 {
-	if (!quadro.cena || quadro.visao || janela || dentro)
+	if (!quadro.cena || quadro.visao || no_painel.h || na_doca.h)
 		return;
 	limpar_transicao();
 	obs_source_release(quadro.foto);
@@ -733,31 +742,13 @@ void desenhar_previa(void *, uint32_t cx, uint32_t cy)
 	gs_viewport_pop();
 }
 
-void fechar_previa(void)
+/* escondida (outra aba na frente, OBS minimizado) = não gasta placa de vídeo */
+void Encaixe::mostrar(bool sim)
 {
-	if (!janela)
+	if (sim == visivel || !quadro.cena)
 		return;
-	HWND j = janela;
-	if (tela) {
-		obs_display_remove_draw_callback(tela, desenhar_previa, nullptr);
-		obs_display_destroy(tela);
-		tela = nullptr;
-	}
-	if (quadro.cena)
-		obs_source_dec_showing(obs_scene_get_source(quadro.cena));
-	janela = nullptr;
-	DestroyWindow(j);
-	desmontar_quadro();
-	pedir_status = true;
-}
-
-/* ------------------------------------------------------------------ a mesma prévia, dentro da doca */
-void mostrar_dentro(bool sim) /* escondida (outra aba na frente, janela minimizada) = não gasta placa de vídeo */
-{
-	if (sim == dentro_visivel || !quadro.cena)
-		return;
-	dentro_visivel = sim;
-	obs_display_set_enabled(tela_dentro, sim);
+	visivel = sim;
+	obs_display_set_enabled(tela, sim);
 	obs_source_t *s = obs_scene_get_source(quadro.cena);
 	if (sim)
 		obs_source_inc_showing(s);
@@ -765,81 +756,27 @@ void mostrar_dentro(bool sim) /* escondida (outra aba na frente, janela minimiza
 		obs_source_dec_showing(s);
 }
 
-void fechar_dentro(void)
+void Encaixe::fechar(void)
 {
-	if (!dentro)
+	if (!h)
 		return;
-	mostrar_dentro(false);
-	obs_display_remove_draw_callback(tela_dentro, desenhar_previa, nullptr);
-	obs_display_destroy(tela_dentro);
-	tela_dentro = nullptr;
-	if (IsWindow(dentro)) /* se a doca foi destruída, o Windows já levou a janela junto */
-		DestroyWindow(dentro);
-	dentro = nullptr;
-	HWND pai = pegar_doca && !saindo ? static_cast<HWND>(pegar_doca()) : nullptr;
-	if (pai) /* o painel volta a aparecer inteiro no lugar da imagem */
+	mostrar(false);
+	obs_display_remove_draw_callback(tela, desenhar_previa, nullptr);
+	obs_display_destroy(tela);
+	tela = nullptr;
+	HWND pai = IsWindow(h) ? GetParent(h) : nullptr;
+	if (IsWindow(h)) /* se a doca foi destruída, o Windows já levou a janela junto */
+		DestroyWindow(h);
+	h = nullptr;
+	if (pai && !saindo) /* o que estava por baixo volta a aparecer inteiro */
 		RedrawWindow(pai, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 	desmontar_quadro();
 	pedir_status = true;
 }
 
-bool classe_previa(HINSTANCE *inst);
-
-/* x, y, l, a: o retângulo que a página reservou, em pixels da doca */
-void abrir_dentro(int x, int y, int l, int a)
+LRESULT CALLBACK proc_previa(HWND h, UINT m, WPARAM w, LPARAM l) /* só aparece: os cliques passam para a doca */
 {
-	HWND pai = pegar_doca ? static_cast<HWND>(pegar_doca()) : nullptr;
-	if (!pai || !IsWindow(pai) || l < 20 || a < 20)
-		return fechar_dentro();
-	if (dentro && (!IsWindow(dentro) || GetParent(dentro) != pai))
-		fechar_dentro(); /* a doca foi solta ou recriada */
-	if (!dentro) {
-		HINSTANCE inst = nullptr;
-		if (!classe_previa(&inst))
-			return;
-		dentro = CreateWindowExW(WS_EX_NOACTIVATE, L"ImpstudioVerticalPrevia", L"", WS_CHILD | WS_CLIPSIBLINGS, x, y, l, a, pai, nullptr, inst, nullptr);
-		if (!dentro)
-			return;
-		montar_quadro();
-		gs_init_data g = {};
-		g.cx = (uint32_t)l;
-		g.cy = (uint32_t)a;
-		g.format = GS_BGRA;
-		g.zsformat = GS_ZS_NONE;
-		g.window.hwnd = dentro;
-		tela_dentro = obs_display_create(&g, 0xFF121112);
-		obs_display_set_enabled(tela_dentro, false);
-		obs_display_add_draw_callback(tela_dentro, desenhar_previa, nullptr);
-		pedir_status = true;
-	}
-	SetWindowPos(dentro, HWND_TOP, x, y, l, a, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-	obs_display_resize(tela_dentro, (uint32_t)l, (uint32_t)a);
-	mostrar_dentro(IsWindowVisible(dentro) != 0);
-}
-
-void cuidar_dentro(void) /* chamado 4 vezes por segundo */
-{
-	if (!dentro)
-		return;
-	if (!IsWindow(dentro))
-		return fechar_dentro();
-	HWND raiz = GetAncestor(dentro, GA_ROOT);
-	mostrar_dentro(IsWindowVisible(dentro) && !IsIconic(raiz));
-}
-
-LRESULT CALLBACK proc_previa(HWND h, UINT m, WPARAM w, LPARAM l)
-{
-	if (h != janela) /* a de dentro da doca: só aparece, não recebe clique */
-		return m == WM_ERASEBKGND ? 1 : m == WM_NCHITTEST ? HTTRANSPARENT : DefWindowProcW(h, m, w, l);
-	if (m == WM_SIZE && tela)
-		obs_display_resize(tela, LOWORD(l), HIWORD(l));
-	if (m == WM_ERASEBKGND)
-		return 1;
-	if (m == WM_CLOSE) {
-		fechar_previa();
-		return 0;
-	}
-	return DefWindowProcW(h, m, w, l);
+	return m == WM_ERASEBKGND ? 1 : m == WM_NCHITTEST ? HTTRANSPARENT : DefWindowProcW(h, m, w, l);
 }
 
 bool classe_previa(HINSTANCE *inst)
@@ -852,41 +789,66 @@ bool classe_previa(HINSTANCE *inst)
 		wc.lpfnWndProc = proc_previa;
 		wc.hInstance = *inst;
 		wc.lpszClassName = L"ImpstudioVerticalPrevia";
-		wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); /* seta */
 		classe = RegisterClassW(&wc) != 0;
 	}
 	return classe;
 }
 
-void abrir_previa(void)
+/* x, y, l, a: o retângulo dentro de "pai", em pixels */
+void Encaixe::abrir(HWND pai, int x, int y, int l, int a)
 {
-	if (janela) {
-		ShowWindow(janela, SW_RESTORE);
-		SetForegroundWindow(janela);
-		return;
+	if (!pai || !IsWindow(pai) || l < 20 || a < 20)
+		return fechar();
+	if (h && (!IsWindow(h) || GetParent(h) != pai))
+		fechar(); /* a doca foi solta ou recriada */
+	if (!h) {
+		HINSTANCE inst = nullptr;
+		if (!classe_previa(&inst))
+			return;
+		h = CreateWindowExW(WS_EX_NOACTIVATE, L"ImpstudioVerticalPrevia", L"", WS_CHILD | WS_CLIPSIBLINGS, x, y, l, a, pai, nullptr, inst, nullptr);
+		if (!h)
+			return;
+		montar_quadro();
+		gs_init_data g = {};
+		g.cx = (uint32_t)l;
+		g.cy = (uint32_t)a;
+		g.format = GS_BGRA;
+		g.zsformat = GS_ZS_NONE;
+		g.window.hwnd = h;
+		tela = obs_display_create(&g, 0xFF121112);
+		obs_display_set_enabled(tela, false);
+		obs_display_add_draw_callback(tela, desenhar_previa, nullptr);
+		pedir_status = true;
 	}
-	HINSTANCE inst = nullptr;
-	if (!classe_previa(&inst))
+	SetWindowPos(h, HWND_TOP, x, y, l, a, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	obs_display_resize(tela, (uint32_t)l, (uint32_t)a);
+	cuidar();
+}
+
+void Encaixe::cuidar(void)
+{
+	if (!h)
 		return;
-	RECT r = {0, 0, 405, 720};
-	AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-	janela = CreateWindowExW(0, L"ImpstudioVerticalPrevia", L"Impstudio \u00D7 MULTISTREAM \u00B7 live vertical",
-				 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
-				 nullptr, nullptr, inst, nullptr);
-	if (!janela)
+	if (!IsWindow(h))
+		return fechar();
+	mostrar(IsWindowVisible(h) && !IsIconic(GetAncestor(h, GA_ROOT)));
+}
+
+/* a doca VERTICAL ocupa a janela dela inteira; aberta mas escondida atrás de outra aba, fica pronta sem desenhar */
+void cuidar_doca_vertical(void)
+{
+	if (!doca_v.janela || saindo)
 		return;
-	montar_quadro();
-	obs_source_inc_showing(obs_scene_get_source(quadro.cena));
-	gs_init_data g = {};
-	g.cx = 405;
-	g.cy = 720;
-	g.format = GS_BGRA;
-	g.zsformat = GS_ZS_NONE;
-	g.window.hwnd = janela;
-	tela = obs_display_create(&g, 0xFF121112);
-	obs_display_add_draw_callback(tela, desenhar_previa, nullptr);
-	ShowWindow(janela, SW_SHOW);
-	pedir_status = true;
+	if (!doca_v.aberta())
+		return na_doca.fechar();
+	HWND pai = static_cast<HWND>(doca_v.janela());
+	RECT r = {}, f = {};
+	if (!pai || !GetClientRect(pai, &r))
+		return na_doca.fechar();
+	if (na_doca.h && IsWindow(na_doca.h) && GetParent(na_doca.h) == pai && GetClientRect(na_doca.h, &f) && f.right == r.right && f.bottom == r.bottom)
+		return na_doca.cuidar();
+	if (IsWindowVisible(pai))
+		na_doca.abrir(pai, 0, 0, r.right, r.bottom);
 }
 
 /* ------------------------------------------------------------------ codificadores */
@@ -1360,8 +1322,8 @@ void mandar_status(void)
 	obs_data_set_string(d, "cena", nc ? nc : "");
 	obs_source_release(cena);
 	obs_data_set_string(d, "modo", quadro.modo.c_str());
-	obs_data_set_bool(d, "previa", janela != nullptr);
-	obs_data_set_bool(d, "dentro", dentro != nullptr);
+	obs_data_set_bool(d, "previa", doca_v.aberta && doca_v.aberta());
+	obs_data_set_bool(d, "dentro", no_painel.h != nullptr);
 	mandar(d);
 	obs_data_release(d);
 }
@@ -1529,12 +1491,12 @@ void receber(void *param)
 	} else if (t == "faixa") {
 		mudar_faixa(d);
 	} else if (t == "ver") {
-		abrir_dentro((int)obs_data_get_int(d, "x"), (int)obs_data_get_int(d, "y"), (int)obs_data_get_int(d, "l"), (int)obs_data_get_int(d, "a"));
+		no_painel.abrir(pegar_doca ? static_cast<HWND>(pegar_doca()) : nullptr, (int)obs_data_get_int(d, "x"), (int)obs_data_get_int(d, "y"), (int)obs_data_get_int(d, "l"), (int)obs_data_get_int(d, "a"));
 	} else if (t == "previa") {
-		if (obs_data_get_bool(d, "abrir"))
-			abrir_previa();
-		else
-			fechar_previa();
+		if (doca_v.mostrar)
+			doca_v.mostrar(obs_data_get_bool(d, "abrir"));
+		cuidar_doca_vertical();
+		pedir_status = true;
 	}
 	obs_data_release(d);
 }
@@ -1547,7 +1509,8 @@ void tique(void *)
 	if (saindo)
 		return;
 	cuidar_saidas();
-	cuidar_dentro();
+	no_painel.cuidar();
+	cuidar_doca_vertical();
 	trans_andando = quadro.cena != nullptr && cfg.transicao;
 	static bool tinha = false;
 	if (trans_andando && !tinha)
@@ -1577,8 +1540,8 @@ void encerrar_tudo(void)
 		soltar_saida(s.get());
 	}
 	saidas.clear();
-	fechar_dentro();
-	fechar_previa();
+	no_painel.fechar();
+	na_doca.fechar();
 	faxina();
 	registrar(LOG_INFO, "encerrado em %d ms", (int)((os_gettime_ns() - t0) / 1000000));
 }
@@ -1719,6 +1682,16 @@ void multistream_iniciar(int porta)
 void multistream_definir_doca(void *(*doca)(void))
 {
 	pegar_doca = doca;
+}
+
+void multistream_definir_doca_vertical(DocaVertical d)
+{
+	doca_v = d;
+}
+
+void multistream_doca_mudou(void)
+{
+	cuidar_doca_vertical();
 }
 
 void multistream_parar(void)
