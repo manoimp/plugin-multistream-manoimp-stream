@@ -49,6 +49,17 @@ OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "pt-BR")
 #define DOCA_V_ID "manoimp_multistream_vertical"
 #define CREDITO "Desenvolvido pelo Impstudio através de codificação de IA"
 
+/* o crédito com o logo de membros do Mano Imp na frente, para os textos que aceitam imagem */
+static QString credito_com_logo()
+{
+	char *arq = obs_module_file("servidor/public/logo-membros.png");
+	const QString img = arq ? QStringLiteral("<img src='%1' width='20' height='24' style='vertical-align:middle'>&nbsp; ")
+					  .arg(QUrl::fromLocalFile(QString::fromUtf8(arq)).toString(QUrl::FullyEncoded))
+				: QString();
+	bfree(arq);
+	return img + QString::fromUtf8(CREDITO);
+}
+
 static QCef *g_cef = nullptr;
 static QPointer<QCefWidget> g_doca;
 
@@ -309,8 +320,8 @@ static void menu_sobre(void *)
 			   QString::fromUtf8("<b>Impstudio × MULTISTREAM</b> v%1<br><br>"
 					     "Uma live em várias plataformas, na horizontal e na vertical.<br><br>"
 					     "Docas: <b>Impstudio × MULTISTREAM</b> e <b>Impstudio × VERTICAL</b><br><br>"
-					     "<i>" CREDITO "</i>")
-				   .arg(QString::fromUtf8(PLUGIN_VERSION)));
+					     "%2")
+				   .arg(QString::fromUtf8(PLUGIN_VERSION), credito_com_logo()));
 }
 
 /* ------------------------------------------------------------------ ciclo de vida */

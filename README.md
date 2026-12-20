@@ -1,6 +1,6 @@
 # Impstudio × MULTISTREAM · plugin do OBS Studio
 
-**Desenvolvido pelo Impstudio através de codificação de IA**
+<img src="docs/logo-membros.png" height="34" align="absmiddle" alt="Mano Imp">&nbsp; **Desenvolvido pelo Impstudio através de codificação de IA**
 
 Uma live em várias plataformas, na horizontal e na vertical ao mesmo tempo. Windows, OBS 30 ou mais novo.
 
