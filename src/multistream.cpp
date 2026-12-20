@@ -75,7 +75,14 @@ struct Encerrada { /* como a última tentativa terminou: a doca mostra o motivo 
 	std::string id, erro;
 };
 
+struct Caixa { /* lugar de uma fonte no quadro 1080x1920 */
+	int x, y, l, a;
+};
+
 struct Config {
+	Caixa cam_jogando = {0, 140, 1080, 520}, cam_conversando = {0, 140, 1080, 700};
+	Caixa jogo_jogando = {0, 772, 1080, 608}, jogo_sojogo = {0, 300, 1080, 608};
+	bool jogo_preenche = false; /* corta as sobras do jogo para encher a caixa */
 	std::string camera, jogo, modo = "auto", codificador, predefinicao;
 	int zoom = 100, foco_x = 50, foco_y = 50;
 	bool do_obs = true; /* qualidade: a mesma de OBS → Configurações → Saída → Transmissão */
@@ -96,8 +103,8 @@ struct Quadro { /* a composição vertical */
 	obs_sceneitem_t *i_cam = nullptr, *i_jogo = nullptr;
 	obs_weak_source_t *cam = nullptr, *jogo = nullptr;
 	std::string nome_cam, nome_jogo, modo;
-	uint32_t cam_l = 0, cam_a = 0;
-	int zoom = 0, fx = 0, fy = 0;
+	uint32_t cam_l = 0, cam_a = 0, jogo_l = 0, jogo_a = 0;
+	bool refazer = true; /* a configuração mudou: posiciona de novo */
 	obs_source_t *foto = nullptr, *midia = nullptr; /* transição: foto da tela antiga e o vídeo (stinger) */
 	obs_sceneitem_t *i_foto = nullptr, *i_video = nullptr;
 	std::string video_caminho;
@@ -227,18 +234,18 @@ void encaixar(obs_sceneitem_t *item, float x, float y, float w, float h, enum ob
 	obs_sceneitem_set_bounds(item, &lim);
 }
 
-/* a câmera preenche a janela inteira, sem esticar: corta o que sobra, com zoom e foco escolhidos na doca */
-void enquadrar_camera(float x, float y, float w, float h, uint32_t sl, uint32_t sa)
+/* preenche a caixa inteira, sem esticar: corta o que sobra, com zoom e foco (a câmera usa os da doca) */
+void preencher(obs_sceneitem_t *item, const Caixa &k, uint32_t sl, uint32_t sa, int zoom, int fx, int fy)
 {
-	const double base = std::max((double)w / sl, (double)h / sa) * std::max(100, cfg.zoom) / 100.0;
-	const double vl = std::min((double)sl, w / base), va = std::min((double)sa, h / base);
+	const double base = std::max((double)k.l / sl, (double)k.a / sa) * std::max(100, zoom) / 100.0;
+	const double vl = std::min((double)sl, k.l / base), va = std::min((double)sa, k.a / base);
 	obs_sceneitem_crop c = {};
-	c.left = (int)((sl - vl) * cfg.foco_x / 100.0);
+	c.left = (int)((sl - vl) * fx / 100.0);
 	c.right = (int)(sl - vl) - c.left;
-	c.top = (int)((sa - va) * cfg.foco_y / 100.0);
+	c.top = (int)((sa - va) * fy / 100.0);
 	c.bottom = (int)(sa - va) - c.top;
-	obs_sceneitem_set_crop(quadro.i_cam, &c);
-	encaixar(quadro.i_cam, x, y, w, h, OBS_BOUNDS_STRETCH);
+	obs_sceneitem_set_crop(item, &c);
+	encaixar(item, (float)k.x, (float)k.y, (float)k.l, (float)k.a, OBS_BOUNDS_STRETCH);
 }
 
 /* Só mostra na vertical o que está no ar na cena principal: se a câmera sai da cena (Volto Já), sai daqui também. */
@@ -273,25 +280,40 @@ void arrumar_quadro(const std::string *modo_fixo = nullptr)
 	cuidar_fonte(cfg.jogo, quadro.nome_jogo, quadro.i_jogo, quadro.jogo);
 	const std::string modo = modo_fixo ? *modo_fixo : modo_certo(no_ar(quadro.cam), no_ar(quadro.jogo));
 
-	obs_source_t *c = pegar(quadro.cam);
-	const uint32_t sl = c ? obs_source_get_width(c) : 0, sa = c ? obs_source_get_height(c) : 0;
-	obs_source_release(c);
+	auto medir_fonte = [](obs_weak_source_t *w, uint32_t &l, uint32_t &a) {
+		obs_source_t *s = pegar(w);
+		l = s ? obs_source_get_width(s) : 0;
+		a = s ? obs_source_get_height(s) : 0;
+		obs_source_release(s);
+	};
+	uint32_t sl, sa, jl, ja;
+	medir_fonte(quadro.cam, sl, sa);
+	medir_fonte(quadro.jogo, jl, ja);
 
 	const bool com_cam = (modo == "jogando" || modo == "conversando") && quadro.i_cam && sl && sa;
 	const bool com_jogo = (modo == "jogando" || modo == "sojogo") && quadro.i_jogo;
 	const bool mudou = modo != quadro.modo;
 
-	if (com_cam && (mudou || sl != quadro.cam_l || sa != quadro.cam_a || cfg.zoom != quadro.zoom ||
-			cfg.foco_x != quadro.fx || cfg.foco_y != quadro.fy || !obs_sceneitem_visible(quadro.i_cam))) {
-		enquadrar_camera(0, 140, LARG, modo == "jogando" ? 520.f : 700.f, sl, sa);
+	const bool refazer = mudou || quadro.refazer;
+
+	if (com_cam && (refazer || sl != quadro.cam_l || sa != quadro.cam_a || !obs_sceneitem_visible(quadro.i_cam))) {
+		preencher(quadro.i_cam, modo == "jogando" ? cfg.cam_jogando : cfg.cam_conversando, sl, sa, cfg.zoom, cfg.foco_x, cfg.foco_y);
 		quadro.cam_l = sl;
 		quadro.cam_a = sa;
-		quadro.zoom = cfg.zoom;
-		quadro.fx = cfg.foco_x;
-		quadro.fy = cfg.foco_y;
 	}
-	if (com_jogo && (mudou || !obs_sceneitem_visible(quadro.i_jogo)))
-		encaixar(quadro.i_jogo, 0, modo == "jogando" ? 772.f : 300.f, LARG, 608, OBS_BOUNDS_SCALE_INNER);
+	if (com_jogo && (refazer || jl != quadro.jogo_l || ja != quadro.jogo_a || !obs_sceneitem_visible(quadro.i_jogo))) {
+		const Caixa &k = modo == "jogando" ? cfg.jogo_jogando : cfg.jogo_sojogo;
+		if (cfg.jogo_preenche && jl && ja) {
+			preencher(quadro.i_jogo, k, jl, ja, 100, 50, 50);
+		} else {
+			obs_sceneitem_crop inteiro = {};
+			obs_sceneitem_set_crop(quadro.i_jogo, &inteiro);
+			encaixar(quadro.i_jogo, (float)k.x, (float)k.y, (float)k.l, (float)k.a, OBS_BOUNDS_SCALE_INNER);
+		}
+		quadro.jogo_l = jl;
+		quadro.jogo_a = ja;
+	}
+	quadro.refazer = false;
 	if (quadro.i_cam && obs_sceneitem_visible(quadro.i_cam) != com_cam)
 		obs_sceneitem_set_visible(quadro.i_cam, com_cam);
 	if (quadro.i_jogo && obs_sceneitem_visible(quadro.i_jogo) != com_jogo)
@@ -1447,6 +1469,21 @@ void mudar_faixa(obs_data_t *d)
 	mandar_fontes();
 }
 
+void ler_caixa(obs_data_t *d, const char *tela, const char *qual, Caixa &k)
+{
+	obs_data_t *todas = obs_data_get_obj(d, "caixas"), *t = todas ? obs_data_get_obj(todas, tela) : nullptr;
+	obs_data_t *c = t ? obs_data_get_obj(t, qual) : nullptr;
+	if (c) {
+		k.l = numero(c, "l", 60, (int)LARG, k.l);
+		k.a = numero(c, "a", 60, (int)ALT, k.a);
+		k.x = numero(c, "x", 0, (int)LARG - k.l, k.x);
+		k.y = numero(c, "y", 0, (int)ALT - k.a, k.y);
+	}
+	obs_data_release(c);
+	obs_data_release(t);
+	obs_data_release(todas);
+}
+
 void receber(void *param)
 {
 	std::unique_ptr<std::string> linha(static_cast<std::string *>(param));
@@ -1471,6 +1508,12 @@ void receber(void *param)
 		cfg.kbps_h = numero(d, "kbpsH", 1000, 20000, 6000);
 		cfg.fps_v = numero(d, "fpsV", 30, 60, 60);
 		cfg.altura_v = numero(d, "alturaV", 1280, 1920, 1920);
+		ler_caixa(d, "jogando", "cam", cfg.cam_jogando);
+		ler_caixa(d, "jogando", "jogo", cfg.jogo_jogando);
+		ler_caixa(d, "conversando", "cam", cfg.cam_conversando);
+		ler_caixa(d, "sojogo", "jogo", cfg.jogo_sojogo);
+		cfg.jogo_preenche = obs_data_get_bool(d, "jogoPreenche");
+		quadro.refazer = true;
 		arrumar_quadro();
 	} else if (t == "iniciar") {
 		iniciar_saida(d);

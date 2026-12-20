@@ -38,7 +38,7 @@
     },
     "name": "plugin-multistream-manoimp",
     "displayName": "Impstudio × MULTISTREAM",
-    "version": "0.9.3",
+    "version": "1.0.0",
     "author": "Impstudio",
     "website": "https://github.com/manoimp/plugin-multistream-manoimp-stream",
     "email": ""
