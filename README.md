@@ -1,4 +1,8 @@
+<img src="docs/icone.png" width="112" align="left" alt="Ícone do MULTISTREAM">
+
 # Impstudio × MULTISTREAM · plugin do OBS Studio
+
+<br clear="left">
 
 <img src="docs/logo-membros.png" height="34" align="absmiddle" alt="Mano Imp">&nbsp; **Desenvolvido pelo Impstudio através de codificação de IA**
 

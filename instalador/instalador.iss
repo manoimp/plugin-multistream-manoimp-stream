@@ -27,7 +27,9 @@ CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 OutputDir=..\installer-out
-OutputBaseFilename=Impstudio-MULTISTREAM-{#Versao}-Instalador
+OutputBaseFilename=Impstudio x MULTISTREAM
+SetupIconFile=icone.ico
+UninstallDisplayIcon={app}\icone.ico
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern
@@ -45,6 +47,7 @@ ptbr.FinishedLabel=Pronto! Abra o OBS e procure:%n%n• Docas → Impstudio × M
 [Files]
 Source: "{#Origem}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "logo-membros.bmp"; Flags: dontcopy
+Source: "icone.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "{commonpf64}\obs-studio\bin\64bit\obs64.exe"; WorkingDir: "{commonpf64}\obs-studio\bin\64bit"; Description: "Abrir o OBS agora"; Flags: nowait postinstall skipifsilent shellexec; Check: FileExists(ExpandConstant('{commonpf64}\obs-studio\bin\64bit\obs64.exe'))
