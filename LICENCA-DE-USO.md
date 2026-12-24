@@ -1,5 +1,7 @@
 # Licença de uso · Impstudio × MULTISTREAM
 
+**Uso comercial não autorizado, email de parcerias: contatomanoimp@gmail.com**
+
 Copyright © 2026 Impstudio (Mano Imp). Todos os direitos reservados, menos os que estão liberados abaixo.
 
 ## O que é permitido
@@ -16,6 +18,10 @@ Copyright © 2026 Impstudio (Mano Imp). Todos os direitos reservados, menos os q
 - Pedir doação, Pix ou qualquer pagamento em nome do projeto.
 
 Somente o Impstudio pode autorizar exceções, por escrito.
+
+## Parcerias e contato
+
+Para parcerias, autorizações ou uso comercial: **contatomanoimp@gmail.com**.
 
 ## Apoio ao projeto
 

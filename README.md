@@ -6,6 +6,8 @@
 
 <img src="docs/logo-membros.png" height="34" align="absmiddle" alt="Mano Imp">&nbsp; **Desenvolvido pelo Impstudio através de codificação de IA**
 
+> **Uso comercial não autorizado, email de parcerias: contatomanoimp@gmail.com**
+
 Uma live em várias plataformas, na horizontal e na vertical ao mesmo tempo. Windows, OBS 30 ou mais novo.
 
 Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço RTMP, na horizontal e na **vertical** ao mesmo tempo.
@@ -29,11 +31,12 @@ Transmite para Twitch, YouTube, Kick, X, TikTok, Instagram ou qualquer endereço
 
 ![Tela vertical: jogando, conversando e espera](docs/prints/multistream-vertical.png)
 
-## Uso gratuito, venda proibida
+## Uso gratuito, uso comercial não autorizado
 
 - ✅ **O uso é gratuito**, inclusive em lives monetizadas.
-- 🚫 **É proibido comercializar** o Impstudio × MULTISTREAM: vender, alugar, cobrar pelo acesso ou colocar em produto pago.
+- 🚫 **Uso comercial não autorizado.** É proibido comercializar o Impstudio × MULTISTREAM: vender, alugar, cobrar pelo acesso ou colocar em produto pago.
 - 🚫 É proibido usar o nome, os logos ou o Jarvimp em outro produto, ou pedir dinheiro em nome do projeto.
+- 🤝 **Parcerias e autorizações:** [contatomanoimp@gmail.com](mailto:contatomanoimp@gmail.com)
 - ❤️ **Quer apoiar?** Todo apoio é opcional e deve ser feito somente pelo Apoia.se oficial do Impstudio: [apoia.se/manoimp](https://apoia.se/manoimp).
 
 As regras completas estão em [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
@@ -73,5 +76,5 @@ O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha,
 
 ## Licença
 
-- **Criações do Impstudio** (`servidor/`, telas, imagens, nomes, logos e Jarvimp): uso gratuito e venda proibida, conforme [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
+- **Criações do Impstudio** (`servidor/`, telas, imagens, nomes, logos e Jarvimp): uso gratuito, uso comercial não autorizado, conforme [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
 - **Plugin do OBS** (`src/`): usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior (ver [LICENSE](LICENSE)).
