@@ -67,14 +67,13 @@ Não sabe onde fica a chave? O botão **Como fazer** abre um passo a passo de ca
 
 O Multistream funciona sozinho. Quem também tem o Multichat no mesmo OBS ganha, sem configurar nada, o **chat**, a **mensagem fixada**, o **último membro** e as **mesmas cores** na live vertical. O **Jarvimp** aparece só quando alguém chama no chat, responde e vai embora.
 
-## Desenvolvimento
+## Código
 
-- `src/`: o plugin (doca, servidor local e motor de transmissão).
-- `servidor/`: a doca, a tela vertical e as regras. Sem dependências além do Node.
-- **Testar sem o OBS:** `node servidor/server.js --demo` e abra `http://127.0.0.1:8825/multistream`.
-- **Compilação:** GitHub Actions. Uma tag `v1.2.3` gera a Release com o instalador; uma tag com `-` gera uma versão de teste.
+O código do Impstudio × MULTISTREAM é **fechado**: a doca, a tela vertical e as regras são criação do Impstudio e vão prontos dentro do instalador.
+
+Este projeto público guarda a página, os instaladores e a parte que encaixa no OBS (`src/`, `cmake/` e `instalador/`), que usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior.
 
 ## Licença
 
-- **Criações do Impstudio** (`servidor/`, telas, imagens, nomes, logos e Jarvimp): uso gratuito, uso comercial não autorizado, conforme [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
+- **Criações do Impstudio** (servidor, telas, imagens, nomes, logos e Jarvimp): uso gratuito, uso comercial não autorizado, conforme [LICENCA-DE-USO.md](LICENCA-DE-USO.md).
 - **Plugin do OBS** (`src/`): usa a biblioteca do OBS Studio e segue a GNU GPL v2 ou posterior (ver [LICENSE](LICENSE)).

@@ -29,7 +29,7 @@ Apoiar é opcional. Todo apoio deve ser feito **somente pelo Apoia.se oficial do
 
 ## A que partes esta licença se aplica
 
-Ela vale para o que foi criado pelo Impstudio: a pasta `servidor/` (servidor, doca e telas), as imagens, os textos, os nomes, os logos e o Jarvimp.
+Ela vale para o que foi criado pelo Impstudio: o servidor, a doca e as telas, de código fechado, as imagens, os textos, os nomes, os logos e o Jarvimp.
 
 Ela **não** vale para:
 

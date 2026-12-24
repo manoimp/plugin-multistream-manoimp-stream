@@ -1,0 +1,29 @@
+# Uma tag v1.2.3 publica os instaladores que estão em "baixar" (só existem no envio da tag).
+name: Publicar
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Impstudio × MULTISTREAM ${{ github.ref_name }}
+          files: baixar/*.exe
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            **Impstudio × MULTISTREAM ${{ github.ref_name }}** — plugin do OBS Studio (Windows, OBS 30 ou mais novo).
+
+            Já tem o plugin? A doca avisa (ícone de atualizar piscando) e atualiza sozinha: clique no ícone → Atualizar agora.
+
+            Baixe o **Impstudio x MULTISTREAM.exe** (o GitHub mostra pontos no lugar dos espaços), feche o OBS e instale.
+            Depois abra o OBS: **Docas → Impstudio × MULTISTREAM**.
+
+            **Uso gratuito. Uso comercial não autorizado, email de parcerias: contatomanoimp@gmail.com** Apoio somente pelo Apoia.se oficial: https://apoia.se/manoimp
+
+            <img src="https://raw.githubusercontent.com/manoimp/Impstudio-x-MULTISTREAM/main/docs/logo-membros.png" height="26" align="absmiddle" alt="Mano Imp">&nbsp; Desenvolvido pelo Impstudio através de codificação de IA
